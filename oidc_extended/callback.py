@@ -4,6 +4,8 @@
 # - https://github.com/castlecraft/microsoft_integration/blob/main/microsoft_integration/callback.py
 
 import json
+from urllib.parse import urlsplit, urlunsplit
+
 import requests
 import jwt
 
@@ -220,7 +222,38 @@ def redirect_post_login(desk_user: bool, redirect_to: str):
     frappe.local.response["type"] = "redirect"
 
     if not redirect_to:
-        desk_uri = "/app"
-        redirect_to = frappe.utils.get_url(desk_uri if desk_user else "/me")
+        redirect_to = request_host_url("/app" if desk_user else "/me")
+    else:
+        redirect_to = rebase_to_request_host(redirect_to)
 
     frappe.local.response["location"] = redirect_to
+
+def request_host_url(path: str) -> str:
+    """URL on the host that received the callback, i.e. where the session cookie was set."""
+    return f"{site_scheme()}://{frappe.request.host}{path}"
+
+def site_scheme() -> str:
+    return urlsplit(frappe.utils.get_url()).scheme or "https"
+
+def site_hosts() -> set[str]:
+    """Hostnames under which this site is reachable (site name, host_name, absolute Social Login redirect URLs)."""
+    hosts = {frappe.local.site, urlsplit(frappe.utils.get_url()).netloc}
+    for redirect_url in frappe.get_all("Social Login Key", pluck="redirect_url"):
+        if redirect_url and redirect_url.startswith("http"):
+            hosts.add(urlsplit(redirect_url).netloc)
+    hosts.update(frappe.get_conf().get("oidc_extended_site_hosts") or [])
+    return {host.lower() for host in hosts if host}
+
+def rebase_to_request_host(redirect_to: str) -> str:
+    """Moves an absolute redirect to another host of this site onto the callback host.
+
+    The session cookie only exists on the host that received the callback. A redirect to
+    another host of the same site (e.g. the old Frappe Cloud host) would show the login page again.
+    """
+    target = urlsplit(redirect_to)
+    request_host = frappe.request.host
+    if not target.netloc or target.netloc.lower() == request_host.lower():
+        return redirect_to
+    if target.netloc.lower() not in site_hosts():
+        return redirect_to
+    return urlunsplit((site_scheme(), request_host, target.path, target.query, target.fragment))
