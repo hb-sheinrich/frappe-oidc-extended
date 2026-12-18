@@ -252,8 +252,11 @@ def rebase_to_request_host(redirect_to: str) -> str:
     """
     target = urlsplit(redirect_to)
     request_host = frappe.request.host
-    if not target.netloc or target.netloc.lower() == request_host.lower():
+    if not target.netloc:
         return redirect_to
+    if target.netloc.lower() == request_host.lower():
+        # Behind a TLS-terminating proxy the stored target may carry http://; keep the site scheme.
+        return urlunsplit((site_scheme(), target.netloc, target.path, target.query, target.fragment))
     if target.netloc.lower() not in site_hosts():
         return redirect_to
     return urlunsplit((site_scheme(), request_host, target.path, target.query, target.fragment))
